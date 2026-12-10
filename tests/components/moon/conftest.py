@@ -4,23 +4,23 @@ from collections.abc import Generator
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.moon.const import DOMAIN
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
     """Return the default mocked config entry."""
     return MockConfigEntry(
-        title="",
+        title="Moon",
         domain=DOMAIN,
+        entry_id="01JMOON0000000000000000000",
     )
 
 
 @pytest.fixture
 def mock_setup_entry() -> Generator[None]:
     """Mock setting up a config entry."""
-    with patch("homeassistant.components.moon.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.moon.async_setup_entry", return_value=None):
         yield

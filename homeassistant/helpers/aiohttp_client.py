@@ -36,12 +36,12 @@ if TYPE_CHECKING:
     from aiohttp.typedefs import JSONDecoder
 
 
-DATA_CONNECTOR: HassKey[dict[tuple[bool, int, str, bool], aiohttp.BaseConnector]] = (
-    HassKey("aiohttp_connector")
+DATA_CONNECTOR: HassKey[dict[tuple[bool, int, str], aiohttp.BaseConnector]] = HassKey(
+    "aiohttp_connector"
 )
-DATA_CLIENTSESSION: HassKey[
-    dict[tuple[bool, int, str, bool], aiohttp.ClientSession]
-] = HassKey("aiohttp_clientsession")
+DATA_CLIENTSESSION: HassKey[dict[tuple[bool, int, str], aiohttp.ClientSession]] = (
+    HassKey("aiohttp_clientsession")
+)
 DATA_RESOLVER: HassKey[HassAsyncDNSResolver] = HassKey("aiohttp_resolver")
 
 SERVER_SOFTWARE = (
@@ -50,6 +50,11 @@ SERVER_SOFTWARE = (
 )
 
 WARN_CLOSE_MSG = "closes the Home Assistant aiohttp session"
+
+# c-ares derives per-try timeouts from observed server latency with a 250 ms
+# floor, so fast cached answers leave cache misses little time for upstream
+# recursion. Each extra try doubles the timeout of the previous one.
+DNS_RESOLVER_TRIES = 4
 
 _LOCALHOST = "localhost"
 _TRAILING_LOCAL_HOST = f".{_LOCALHOST}"
@@ -157,6 +162,10 @@ async def _async_is_blocked_host(
 MAXIMUM_CONNECTIONS = 4096
 MAXIMUM_CONNECTIONS_PER_HOST = 100
 
+# aiohttp's 8190 byte default is too small for some servers, e.g. GitHub's
+# release download redirects carry a ~9 KiB Content-Security-Policy header.
+MAXIMUM_HEADER_SIZE = 65536
+
 
 class HassAsyncDNSResolver(AsyncDualMDNSResolver):
     """Home Assistant AsyncDNSResolver.
@@ -224,7 +233,7 @@ def async_get_clientsession(
 
     This method must be run in the event loop.
     """
-    session_key = _make_key(verify_ssl, family, ssl_cipher, False)
+    session_key = _make_key(verify_ssl, family, ssl_cipher)
     sessions = hass.data.setdefault(DATA_CLIENTSESSION, {})
 
     if session_key not in sessions:
@@ -249,7 +258,6 @@ def async_create_clientsession(
     auto_cleanup: bool = True,
     family: socket.AddressFamily = socket.AF_UNSPEC,
     ssl_cipher: ssl_util.SSLCipherList = ssl_util.SSLCipherList.PYTHON_DEFAULT,
-    force_close: bool = False,
     **kwargs: Any,
 ) -> aiohttp.ClientSession:
     """Create a new ClientSession with kwargs, i.e. for cookies.
@@ -271,7 +279,6 @@ def async_create_clientsession(
         auto_cleanup_method=auto_cleanup_method,
         family=family,
         ssl_cipher=ssl_cipher,
-        force_close=force_close,
         **kwargs,
     )
 
@@ -284,7 +291,6 @@ def _async_create_clientsession(
     | None = None,
     family: socket.AddressFamily = socket.AF_UNSPEC,
     ssl_cipher: ssl_util.SSLCipherList = ssl_util.SSLCipherList.PYTHON_DEFAULT,
-    force_close: bool = False,
     **kwargs: Any,
 ) -> aiohttp.ClientSession:
     """Create a new ClientSession with kwargs, i.e. for cookies."""
@@ -293,10 +299,11 @@ def _async_create_clientsession(
         *kwargs.pop("middlewares", ()),
     )
 
+    kwargs.setdefault("max_line_size", MAXIMUM_HEADER_SIZE)
+    kwargs.setdefault("max_field_size", MAXIMUM_HEADER_SIZE)
+
     clientsession = aiohttp.ClientSession(
-        connector=_async_get_connector(
-            hass, verify_ssl, family, ssl_cipher, force_close
-        ),
+        connector=_async_get_connector(hass, verify_ssl, family, ssl_cipher),
         json_serialize=json_dumps,
         response_class=HassClientResponse,
         middlewares=middlewares,
@@ -429,10 +436,9 @@ def _make_key(
     verify_ssl: bool = True,
     family: socket.AddressFamily = socket.AF_UNSPEC,
     ssl_cipher: ssl_util.SSLCipherList = ssl_util.SSLCipherList.PYTHON_DEFAULT,
-    force_close: bool = False,
-) -> tuple[bool, socket.AddressFamily, ssl_util.SSLCipherList, bool]:
+) -> tuple[bool, socket.AddressFamily, ssl_util.SSLCipherList]:
     """Make a key for connector or session pool."""
-    return (verify_ssl, family, ssl_cipher, force_close)
+    return (verify_ssl, family, ssl_cipher)
 
 
 class HomeAssistantTCPConnector(aiohttp.TCPConnector):
@@ -460,13 +466,12 @@ def _async_get_connector(
     verify_ssl: bool = True,
     family: socket.AddressFamily = socket.AF_UNSPEC,
     ssl_cipher: ssl_util.SSLCipherList = ssl_util.SSLCipherList.PYTHON_DEFAULT,
-    force_close: bool = False,
 ) -> aiohttp.BaseConnector:
     """Return the connector pool for aiohttp.
 
     This method must be run in the event loop.
     """
-    connector_key = _make_key(verify_ssl, family, ssl_cipher, force_close)
+    connector_key = _make_key(verify_ssl, family, ssl_cipher)
     connectors = hass.data.setdefault(DATA_CONNECTOR, {})
 
     if connector_key in connectors:
@@ -487,7 +492,6 @@ def _async_get_connector(
         limit=MAXIMUM_CONNECTIONS,
         limit_per_host=MAXIMUM_CONNECTIONS_PER_HOST,
         resolver=_async_get_or_create_resolver(hass),
-        force_close=force_close,
     )
     connectors[connector_key] = connector
 
@@ -515,4 +519,7 @@ def _async_get_or_create_resolver(hass: HomeAssistant) -> HassAsyncDNSResolver:
 
 @callback
 def _async_make_resolver(hass: HomeAssistant) -> HassAsyncDNSResolver:
-    return HassAsyncDNSResolver(async_zeroconf=zeroconf.async_get_async_zeroconf(hass))
+    return HassAsyncDNSResolver(
+        async_zeroconf=zeroconf.async_get_async_zeroconf(hass),
+        tries=DNS_RESOLVER_TRIES,
+    )

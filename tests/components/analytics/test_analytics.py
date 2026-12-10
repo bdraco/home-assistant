@@ -9,6 +9,15 @@ from unittest.mock import AsyncMock, Mock, patch
 import aiohttp
 from awesomeversion import AwesomeVersion
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockModule,
+    async_fire_time_changed,
+    mock_integration,
+    mock_platform,
+)
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 from syrupy.matchers import path_type
 
@@ -35,23 +44,13 @@ from homeassistant.components.analytics.const import (
 from homeassistant.components.number import NumberDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
-from homeassistant.const import ATTR_ASSUMED_STATE, EntityCategory
+from homeassistant.const import EntityCategory, EntityStateAttribute
 from homeassistant.core import HomeAssistant, ReleaseChannel
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.loader import IntegrationNotFound
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from tests.common import (
-    MockConfigEntry,
-    MockModule,
-    async_fire_time_changed,
-    mock_integration,
-    mock_platform,
-)
-from tests.test_util.aiohttp import AiohttpClientMocker
-from tests.typing import ClientSessionGenerator
 
 SNAPSHOT_ENDPOINT_URL = SNAPSHOT_DEFAULT_URL + SNAPSHOT_URL_PATH
 
@@ -311,7 +310,7 @@ async def test_send_usage(
     """Test send usage preferences are defined."""
     aioclient_mock.post(BASIC_ENDPOINT_URL, status=200)
     analytics = Analytics(hass)
-    hass.config.api = Mock(use_ssl=False)
+    hass.http = Mock(ssl_certificate=None)
     await analytics.save_preferences({ATTR_BASE: True, ATTR_USAGE: True})
 
     assert analytics.preferences[ATTR_BASE]
@@ -347,7 +346,7 @@ async def test_send_usage_with_supervisor(
     """Test send usage with supervisor preferences are defined."""
     aioclient_mock.post(BASIC_ENDPOINT_URL, status=200)
     analytics = Analytics(hass)
-    hass.config.api = Mock(use_ssl=False)
+    hass.http = Mock(ssl_certificate=None)
     await analytics.save_preferences({ATTR_BASE: True, ATTR_USAGE: True})
     assert analytics.preferences[ATTR_BASE]
     assert analytics.preferences[ATTR_USAGE]
@@ -653,7 +652,7 @@ async def test_custom_integrations(
     """Test sending custom integrations."""
     aioclient_mock.post(BASIC_ENDPOINT_URL, status=200)
     analytics = Analytics(hass)
-    hass.config.api = Mock(use_ssl=False)
+    hass.http = Mock(ssl_certificate=None)
     assert await async_setup_component(hass, "test_package", {"test_package": {}})
     await analytics.save_preferences({ATTR_BASE: True, ATTR_USAGE: True})
 
@@ -737,7 +736,7 @@ async def test_send_with_no_energy(
     """Test send base preferences are defined."""
     aioclient_mock.post(BASIC_ENDPOINT_URL, status=200)
     analytics = Analytics(hass)
-    hass.config.api = Mock(use_ssl=False)
+    hass.http = Mock(ssl_certificate=None)
 
     await analytics.save_preferences({ATTR_BASE: True, ATTR_USAGE: True})
 
@@ -841,8 +840,7 @@ async def test_send_usage_with_certificate(
     """Test send usage preferences with certificate."""
     aioclient_mock.post(BASIC_ENDPOINT_URL, status=200)
     analytics = Analytics(hass)
-
-    hass.config.api = Mock(use_ssl=True)
+    hass.http = Mock(ssl_certificate="/some/path/to/cert.pem")
     await analytics.save_preferences({ATTR_BASE: True, ATTR_USAGE: True})
 
     assert analytics.preferences[ATTR_BASE]
@@ -868,7 +866,7 @@ async def test_send_with_recorder(
     """Test recorder information."""
     aioclient_mock.post(BASIC_ENDPOINT_URL, status=200)
     analytics = Analytics(hass)
-    hass.config.api = Mock(use_ssl=True)
+    hass.http = Mock(ssl_certificate="/some/path/to/cert.pem")
 
     await analytics.save_preferences({ATTR_BASE: True, ATTR_USAGE: True})
 
@@ -1235,7 +1233,9 @@ async def test_devices_payload_with_entities(
         has_entity_name=True,
         suggested_object_id="hue_2",
     )
-    hass.states.async_set("light.hue_2", "on", {ATTR_ASSUMED_STATE: True})
+    hass.states.async_set(
+        "light.hue_2", "on", {EntityStateAttribute.ASSUMED_STATE: True}
+    )
     # Entity from a different integration
     entity_registry.async_get_or_create(
         domain="light",

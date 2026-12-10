@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Coroutine, Iterable, KeysView, Mapping
 from datetime import datetime, timedelta
-from functools import lru_cache, wraps
+from functools import wraps
 import inspect
 import random
 import re
@@ -36,7 +36,6 @@ def raise_if_invalid_path(path: str) -> None:
         raise ValueError(f"{path} is not a safe path")
 
 
-@lru_cache
 def slugify(text: str | None, *, separator: str = "_") -> str:
     """Slugify a given text."""
     if text == "" or text is None:
@@ -63,7 +62,7 @@ def convert[_T, _U](
     """Convert value to to_type, returns default if fails."""
     try:
         return default if value is None else to_type(value)
-    except ValueError, TypeError:
+    except ValueError, TypeError, OverflowError:
         # If value could not be converted
         return default
 
@@ -149,9 +148,6 @@ class Throttle:
             def throttled_value() -> None:  # type: ignore[misc]
                 """Stand-in function for when real func is being throttled."""
 
-        if self.limit_no_throttle is not None:
-            method = Throttle(self.limit_no_throttle)(method)
-
         # Different methods that can be passed in:
         #  - a function
         #  - an unbound function on a class
@@ -190,11 +186,17 @@ class Throttle:
             if not throttle[0].acquire(False):
                 return throttled_value()
 
-            # Check if method is never called or no_throttle is given
-            force = kwargs.pop("no_throttle", False) or not throttle[1]
+            no_throttle = kwargs.pop("no_throttle", False)
 
             try:
-                if force or utcnow() - throttle[1] > self.min_time:
+                # limit_no_throttle always applies, min_time only without no_throttle
+                if not throttle[1] or (
+                    (no_throttle or utcnow() - throttle[1] > self.min_time)
+                    and (
+                        self.limit_no_throttle is None
+                        or utcnow() - throttle[1] > self.limit_no_throttle
+                    )
+                ):
                     result = method(*args, **kwargs)
                     throttle[1] = utcnow()
                     return result  # type: ignore[no-any-return]

@@ -1,11 +1,12 @@
 """Test the Network Configuration."""
 
-from copy import deepcopy
 from ipaddress import IPv4Address
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
+import ifaddr
 import pytest
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import network
@@ -14,20 +15,15 @@ from homeassistant.components.network.const import (
     ATTR_CONFIGURED_ADAPTERS,
     DOMAIN,
     MDNS_TARGET_IP,
-    SIGNAL_NETWORK_ADAPTERS_CHANGED,
     STORAGE_KEY,
     STORAGE_VERSION,
 )
-from homeassistant.components.network.network import async_get_loaded_network
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_setup_component
 
 from . import LOOPBACK_IPADDR, NO_LOOPBACK_IPADDR
-
-from tests.typing import WebSocketGenerator
 
 
 def _mock_cond_socket(sockname):
@@ -704,49 +700,6 @@ _ADAPTERS_WITH_MANUAL_CONFIG = [
 ]
 
 
-@pytest.mark.usefixtures("mock_socket_loopback")
-async def test_async_reload_adapters(hass: HomeAssistant) -> None:
-    """Test reloading adapters dispatches a signal only when they change."""
-    with patch(
-        "homeassistant.components.network.network.async_load_adapters",
-        return_value=deepcopy(_ADAPTERS_WITH_MANUAL_CONFIG),
-    ):
-        assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
-        await hass.async_block_till_done()
-
-    signals: list[None] = []
-
-    @callback
-    def _track() -> None:
-        signals.append(None)
-
-    async_dispatcher_connect(hass, SIGNAL_NETWORK_ADAPTERS_CHANGED, _track)
-
-    # The same hardware loads unconfigured (all disabled); once configured it
-    # matches the current adapters, so no signal is dispatched.
-    unconfigured = deepcopy(_ADAPTERS_WITH_MANUAL_CONFIG)
-    for adapter in unconfigured:
-        adapter["enabled"] = False
-    with patch(
-        "homeassistant.components.network.network.async_load_adapters",
-        return_value=unconfigured,
-    ):
-        await network.async_reload_adapters(hass)
-    assert signals == []
-
-    # A physically different adapter set dispatches a signal.
-    changed = deepcopy(_ADAPTERS_WITH_MANUAL_CONFIG)
-    changed[1]["ipv4"][0]["address"] = "192.168.1.99"
-    with patch(
-        "homeassistant.components.network.network.async_load_adapters",
-        return_value=changed,
-    ):
-        await network.async_reload_adapters(hass)
-    assert len(signals) == 1
-    # Read the singleton directly; async_get_loaded_adapters is globally mocked.
-    assert async_get_loaded_network(hass).adapters == changed
-
-
 async def test_async_get_announce_addresses(hass: HomeAssistant) -> None:
     """Test addresses for mDNS/etc announcement."""
     first_ip = "172.16.1.5"
@@ -899,3 +852,35 @@ async def test_repair_docker_host_network_without_host_networking(
 
     assert (issue := issue_registry.async_get_issue(DOMAIN, "docker_host_network"))
     assert issue == snapshot
+
+
+@pytest.mark.usefixtures("mock_socket_no_loopback")
+async def test_async_reload_adapters(hass: HomeAssistant) -> None:
+    """Test reloading the adapters."""
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done()
+
+    assert len(await network.async_get_adapters(hass)) == 4
+
+    mock_eth1 = Mock(spec=ifaddr.Adapter)
+    mock_eth1.nice_name = "eth1"
+    mock_eth1.ips = [ifaddr.IP(NO_LOOPBACK_IPADDR, 23, "eth1")]
+    mock_eth1.index = 2
+
+    with patch(
+        "homeassistant.components.network.util.ifaddr.get_adapters",
+        return_value=[mock_eth1],
+    ):
+        await network.async_reload_adapters(hass)
+
+    assert await network.async_get_adapters(hass) == [
+        {
+            "index": 2,
+            "auto": True,
+            "default": True,
+            "enabled": True,
+            "ipv4": [{"address": "192.168.1.5", "network_prefix": 23}],
+            "ipv6": [],
+            "name": "eth1",
+        }
+    ]

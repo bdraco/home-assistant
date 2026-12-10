@@ -8,16 +8,7 @@ from xknx.devices.light import ColorTemperatureType, Light as XknxLight, XYYColo
 from xknx.telegram.address import DeviceGroupAddress
 
 from homeassistant import config_entries
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_XY_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.const import CONF_NAME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import (
@@ -192,7 +183,7 @@ def _create_yaml_light(xknx: XKNX, config: ConfigType) -> XknxLight:
     )
 
 
-def _create_ui_light(xknx: XKNX, conf: LightKnxConfig, name: str) -> XknxLight:
+def _create_ui_light(xknx: XKNX, conf: LightKnxConfig, name: str | None) -> XknxLight:
     """Return a KNX Light device to be used within XKNX."""
     group_address_tunable_white = None
     group_address_tunable_white_state = None
@@ -440,18 +431,18 @@ class _KnxLight(LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
         # LightEntity color translation will ensure that only attributes of supported
         # color modes are passed to this method - so we can't set unsupported mode here
-        if color_temp := kwargs.get(ATTR_COLOR_TEMP_KELVIN):
+        if color_temp := kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN):
             self._attr_color_mode = ColorMode.COLOR_TEMP
-        if rgb := kwargs.get(ATTR_RGB_COLOR):
+        if rgb := kwargs.get(LightServiceArgument.RGB_COLOR):
             self._attr_color_mode = ColorMode.RGB
-        if rgbw := kwargs.get(ATTR_RGBW_COLOR):
+        if rgbw := kwargs.get(LightServiceArgument.RGBW_COLOR):
             self._attr_color_mode = ColorMode.RGBW
-        if hs_color := kwargs.get(ATTR_HS_COLOR):
+        if hs_color := kwargs.get(LightServiceArgument.HS_COLOR):
             self._attr_color_mode = ColorMode.HS
-        if xy_color := kwargs.get(ATTR_XY_COLOR):
+        if xy_color := kwargs.get(LightServiceArgument.XY_COLOR):
             self._attr_color_mode = ColorMode.XY
 
         if (
@@ -599,9 +590,7 @@ class KnxUiLight(_KnxLight, KnxUiEntity):
             unique_id=unique_id,
             entity_config=config.entity,
         )
-        self._device = _create_ui_light(
-            knx_module.xknx, config.knx, config.entity.xknx_name
-        )
+        self._device = _create_ui_light(knx_module.xknx, config.knx, config.entity.name)
         self._attr_color_mode = next(iter(self.supported_color_modes))
         self._attr_max_color_temp_kelvin = config.knx.color_temp_max
         self._attr_min_color_temp_kelvin = config.knx.color_temp_min

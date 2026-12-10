@@ -61,13 +61,6 @@ def join_or_interrupt_threads(
 class InterruptibleThreadPoolExecutor(ThreadPoolExecutor):
     """A ThreadPoolExecutor instance that will not deadlock on shutdown."""
 
-    def submit(self, fn, /, *args: Any, **kwargs: Any) -> Any:  # type: ignore[no-untyped-def]
-        """Log submit."""
-        _LOGGER.debug(
-            "Calling executor with function: %s, args: %s, kwargs: %s", fn, args, kwargs
-        )
-        return super().submit(fn, *args, **kwargs)
-
     @override
     def shutdown(
         self, *args: Any, join_threads_or_timeout: bool = True, **kwargs: Any

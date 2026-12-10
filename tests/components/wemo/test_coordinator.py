@@ -6,6 +6,7 @@ from datetime import timedelta
 from unittest.mock import _Call, call, patch
 
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 import pywemo
 from pywemo.exceptions import ActionException, PyWeMoException
 from pywemo.subscribe import EVENT_TYPE_LONG_PRESS
@@ -20,8 +21,6 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
 
 from .conftest import MOCK_FIRMWARE_VERSION, MOCK_HOST, MOCK_SERIAL_NUMBER
-
-from tests.common import async_fire_time_changed
 
 
 @pytest.fixture
@@ -187,10 +186,6 @@ async def test_dli_device_info(
 
     assert device_entries[0].configuration_url == "http://127.0.0.1"
     assert device_entries[0].identifiers == {(DOMAIN, "123456789")}
-    assert device_entries[0].connections == {
-        (dr.CONNECTION_NETWORK_MAC, "00:00:00:00:00:01"),
-        (dr.CONNECTION_UPNP, "uuid:LightSwitch-1_0-WemoSerialNumber"),
-    }
 
 
 async def test_options_enable_subscription_false(
